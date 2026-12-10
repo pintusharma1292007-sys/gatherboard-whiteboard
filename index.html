@@ -57,7 +57,7 @@
 				<section><h2 class="label">History</h2><div class="tools">
 					<button class="tool" id="undoButton" title="Undo (Ctrl+Z)" disabled><span class="icon">↶</span><span>Undo</span><span class="shortcut">Ctrl Z</span></button><button class="tool" id="redoButton" title="Redo (Ctrl+Shift+Z)" disabled><span class="icon">↷</span><span>Redo</span><span class="shortcut">Ctrl ⇧ Z</span></button>
 				</div></section>
-				<div class="sidebar-bottom"><div class="room-card"><strong>Your room is ready</strong><p>Share a room link to invite someone. Connect a backend for live collaboration.</p><button class="btn" id="exportButton">Download as PNG</button></div></div>
+				<div class="sidebar-bottom"><div class="room-card"><strong>Your room is ready</strong><p>Share a room link to bring others into the same live board.</p><button class="btn" id="exportButton">Download as PNG</button></div></div>
 			</aside>
 			<section class="stage" aria-label="Whiteboard"><div class="board" id="board"><canvas id="ink"></canvas><div class="notes" id="notesLayer"></div><div class="empty"><strong>Start with a thought</strong><span>Pick a pen, add a note, or invite someone to the board.</span></div></div><div class="toast" id="toast" role="status"></div></section>
 		</div>
@@ -66,12 +66,13 @@
 		<div class="dialog-head"><div><h2>Connect live collaboration</h2><p>Use your free Supabase project credentials.</p></div><button class="btn" type="button" data-close>Close</button></div>
 		<label class="field">Project URL<input id="projectUrl" type="url" placeholder="https://your-project.supabase.co" autocomplete="url" required></label>
 		<label class="field">Publishable / anon key<input id="projectKey" type="password" placeholder="Paste your public anon key" autocomplete="off" required></label>
-		<p class="privacy">Credentials stay in this browser. Use only a public anon key, never a service-role key. Supabase Realtime must be enabled.</p>
+		<p class="privacy">The publishable key is public by design. Never use a secret or service-role key here. Anyone with this room link can join its live channel.</p>
 		<div class="dialog-actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Connect</button></div>
 	</form></dialog>
 	<script>
 		const board=document.querySelector('#board'),canvas=document.querySelector('#ink'),ctx=canvas.getContext('2d'),notesLayer=document.querySelector('#notesLayer');
 		const roomId=getRoomId(),clientId=crypto.randomUUID(),storageKey=`gatherboard:${roomId}`,configKey='gatherboard:supabase';
+		const defaultSupabaseConfig={url:'https://zoqubukkmytyesxquvts.supabase.co',key:'sb_publishable_RcZ_4nLekjfGViOPCCchbw_2rm1aZLH'};
 		let items=loadItems(),undoStack=[],redoStack=[],tool='select',inkColor='#202b28',strokeWidth=4,activeStroke=null,dragNote=null,channel=null,tabChannel=null,toastTimer;
 		const presence=document.querySelector('#presence'),presenceText=document.querySelector('#presenceText'),roomTitle=document.querySelector('#roomTitle');
 		function getRoomId(){const url=new URL(location.href);let id=url.searchParams.get('room');if(!id){id=crypto.randomUUID().slice(0,8);url.searchParams.set('room',id);history.replaceState(null,'',url)}return id.slice(0,40)}
@@ -98,7 +99,7 @@
 		document.querySelector('#strokeWidth').addEventListener('input',event=>{strokeWidth=Number(event.target.value);document.querySelector('#widthValue').textContent=`${strokeWidth} px`});document.querySelector('#undoButton').addEventListener('click',undo);document.querySelector('#redoButton').addEventListener('click',redo);document.querySelector('#exportButton').addEventListener('click',exportPng);
 		document.querySelector('#renameBoard').addEventListener('click',()=>{const title=prompt('Name this board:',roomTitle.textContent);if(title?.trim()){roomTitle.textContent=title.trim().slice(0,48);localStorage.setItem(`${storageKey}:title`,roomTitle.textContent)}});
 		document.querySelector('#shareButton').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);showToast('Room link copied')}catch{prompt('Copy this room link:',location.href)}});
-		document.querySelector('#connectButton').addEventListener('click',()=>{let config={};try{config=JSON.parse(localStorage.getItem(configKey)||'{}')}catch{}document.querySelector('#projectUrl').value=config.url||'';document.querySelector('#projectKey').value=config.key||'';document.querySelector('#connectDialog').showModal()});
+		document.querySelector('#connectButton').addEventListener('click',()=>{let config=defaultSupabaseConfig;try{config=JSON.parse(localStorage.getItem(configKey)||'null')||defaultSupabaseConfig}catch{}document.querySelector('#projectUrl').value=config.url||'';document.querySelector('#projectKey').value=config.key||'';document.querySelector('#connectDialog').showModal()});
 		document.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>document.querySelector('#connectDialog').close()));
 		document.querySelector('#connectForm').addEventListener('submit',event=>{event.preventDefault();const config={url:document.querySelector('#projectUrl').value.trim(),key:document.querySelector('#projectKey').value.trim()};localStorage.setItem(configKey,JSON.stringify(config));document.querySelector('#connectDialog').close();connectLive(config)});
 		canvas.addEventListener('pointerdown',event=>{if(tool==='draw'){canvas.setPointerCapture(event.pointerId);activeStroke={id:crypto.randomUUID(),type:'stroke',color:inkColor,width:strokeWidth,points:[point(event)]};render()}else if(tool==='erase')eraseAt(point(event));else if(tool==='note'){const text=prompt('Write a note:');if(text?.trim()){const pos=point(event);commit({type:'add',item:{id:crypto.randomUUID(),type:'note',text:text.trim().slice(0,500),x:pos.x,y:pos.y,color:'#f4e7a9'}});setTool('select')}}});
@@ -110,7 +111,7 @@
 		notesLayer.addEventListener('dblclick',event=>{const note=event.target.closest('.note');if(!note||tool!=='select')return;const item=items.find(value=>value.id===note.dataset.noteId);if(!item)return;const text=prompt('Edit note:',item.text);if(text?.trim()&&text.trim()!==item.text){undoStack.push(structuredClone(items));item.text=text.trim().slice(0,500);redoStack=[];persist();broadcast({type:'replace',items})}});
 		window.addEventListener('keydown',event=>{if(event.target.matches('input,textarea'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.shiftKey?redo():undo();return}const keys={v:'select',p:'draw',n:'note',e:'erase'};if(keys[event.key.toLowerCase()])setTool(keys[event.key.toLowerCase()])});
 		tabChannel='BroadcastChannel'in window?new BroadcastChannel(`gatherboard:${roomId}`):null;if(tabChannel)tabChannel.onmessage=event=>receive(event.data);const savedTitle=localStorage.getItem(`${storageKey}:title`);if(savedTitle)roomTitle.textContent=savedTitle;render();new ResizeObserver(render).observe(board);
-		try{const config=JSON.parse(localStorage.getItem(configKey)||'null');if(config?.url&&config?.key)connectLive(config)}catch{}
+		try{const config=JSON.parse(localStorage.getItem(configKey)||'null')||defaultSupabaseConfig;if(config?.url&&config?.key)connectLive(config)}catch{connectLive(defaultSupabaseConfig)}
 	</script>
 </body>
 </html>
